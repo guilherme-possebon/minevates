@@ -8,7 +8,7 @@ max-claims = 0
 claim-radius = 5
 claim-tool = "golden_shovel"
 inspect-tool = "stick"
-worlds = ["overworld"]
+worlds = ["overworld", "the_nether", "the_end"]
 protect-explosions = true
 protect-fire = true
 protect-fluids = true
@@ -21,3 +21,19 @@ breed-limit = true
 breed-max-same = 40
 breed-max-total = 80
 breed-radius = 32.0
+# Nether e End: um Terreno nao pode pegar blocos que so a geracao do mundo coloca (fortaleza,
+# bastiao, portal em ruinas, cidade e navio do End, gateway, spawner). Vale so nos mundos de
+# structure-worlds; o overworld fica como antes. O jogador precisa estar perto: area nao carregada
+# nao e verificada e o Terreno e recusado.
+structure-worlds = ["the_nether", "the_end"]
+structure-blocks = [
+  "nether_bricks", "nether_brick_fence", "nether_brick_stairs", "nether_brick_slab",
+  "polished_blackstone_bricks", "cracked_polished_blackstone_bricks", "polished_blackstone_brick_stairs",
+  "polished_blackstone_brick_slab", "polished_blackstone_brick_wall", "chiseled_polished_blackstone", "gilded_blackstone",
+  "crying_obsidian",
+  "purpur_block", "purpur_pillar", "purpur_stairs", "purpur_slab", "end_stone_bricks", "end_gateway",
+  "spawner",
+]
+# Nenhum Terreno a menos desta distancia de 0,0 no End (ilha principal: portal de saida, pilares
+# do dragao, gateways). 0 = sem limite.
+end-island-radius = 200

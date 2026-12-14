@@ -51,6 +51,14 @@ pub struct Config {
     /// Most animals of any kind within `breed-radius` blocks (0 = no limit).
     pub breed_max_total: u32,
     pub breed_radius: f64,
+    /// MINEVATES PATCH: dimensions where a claim may not take land holding blocks that only
+    /// world generation puts there (fortresses, bastions, End cities, ruined portals).
+    pub structure_worlds: Vec<String>,
+    /// Those blocks. Found in the area a claim would take, the claim is refused.
+    pub structure_blocks: Vec<String>,
+    /// MINEVATES PATCH: no claim within this many blocks of 0,0 in the End (the main island
+    /// with the exit portal, the dragon's pillars and the gateways). 0 = no limit.
+    pub end_island_radius: i32,
 }
 
 impl Default for Config {
@@ -77,9 +85,24 @@ impl Default for Config {
             breed_max_same: 40,
             breed_max_total: 80,
             breed_radius: 32.0,
+            structure_worlds: vec!["the_nether".into(), "the_end".into()],
+            structure_blocks: STRUCTURE_BLOCKS.iter().map(|b| (*b).to_owned()).collect(),
+            end_island_radius: 200,
         }
     }
 }
+
+/// MINEVATES PATCH: blocks the world only generates inside structures: Nether fortresses
+/// (nether bricks), bastions (polished blackstone bricks, gilded blackstone), ruined portals
+/// (crying obsidian), End cities and ships (purpur, end stone bricks), gateways and spawners.
+pub const STRUCTURE_BLOCKS: &[&str] = &[
+    "nether_bricks", "nether_brick_fence", "nether_brick_stairs", "nether_brick_slab",
+    "polished_blackstone_bricks", "cracked_polished_blackstone_bricks", "polished_blackstone_brick_stairs",
+    "polished_blackstone_brick_slab", "polished_blackstone_brick_wall", "chiseled_polished_blackstone", "gilded_blackstone",
+    "crying_obsidian",
+    "purpur_block", "purpur_pillar", "purpur_stairs", "purpur_slab", "end_stone_bricks", "end_gateway",
+    "spawner",
+];
 
 pub fn short(name: &str) -> &str {
     name.trim().strip_prefix("minecraft:").unwrap_or(name.trim())
@@ -94,6 +117,9 @@ impl Config {
         self.claim_tool = short(&self.claim_tool).to_lowercase();
         self.inspect_tool = short(&self.inspect_tool).to_lowercase();
         self.worlds = self.worlds.iter().map(|w| short(w).to_lowercase()).filter(|w| !w.is_empty()).collect();
+        self.structure_worlds = self.structure_worlds.iter().map(|w| short(w).to_lowercase()).filter(|w| !w.is_empty()).collect();
+        self.structure_blocks = self.structure_blocks.iter().map(|b| short(b).to_lowercase()).filter(|b| !b.is_empty()).collect();
+        self.end_island_radius = self.end_island_radius.clamp(0, 10_000);
         self
     }
 
@@ -104,6 +130,61 @@ impl Config {
     pub fn world_ok(&self, dim: &str) -> bool {
         self.worlds.is_empty() || self.worlds.iter().any(|w| w == short(dim))
     }
+
+    /// MINEVATES PATCH: claims in this dimension are checked for generated structures.
+    pub fn checks_structures(&self, dim: &str) -> bool {
+        !self.structure_blocks.is_empty() && self.structure_worlds.iter().any(|w| w == short(dim))
+    }
+
+    pub fn is_structure_block(&self, block: &str) -> bool {
+        let b = short(block);
+        self.structure_blocks.iter().any(|s| s == b)
+    }
+
+    /// MINEVATES PATCH: this rectangle touches the End's main island.
+    pub fn on_end_island(&self, dim: &str, rect: Rect) -> bool {
+        if self.end_island_radius <= 0 || short(dim) != "the_end" {
+            return false;
+        }
+        let (x1, z1, x2, z2) = rect;
+        let (nx, nz) = (i64::from(0.clamp(x1, x2)), i64::from(0.clamp(z1, z2)));
+        let r = i64::from(self.end_island_radius);
+        nx * nx + nz * nz <= r * r
+    }
+}
+
+/// `(x1, z1, x2, z2)`, corners included, `x1 <= x2` and `z1 <= z2`.
+pub type Rect = (i32, i32, i32, i32);
+
+/// MINEVATES PATCH: what a claim must pass before it takes new land (the structure scan).
+/// Gets the dimension, the rectangle and, for a resize, the rectangle the claim already has.
+pub type Guard<'a> = &'a mut dyn FnMut(&str, Rect, Option<Rect>) -> Result<(), Problem>;
+
+/// MINEVATES PATCH: columns to sample for structures: every `step` blocks on a grid fixed to the
+/// world (so a 5-wide corridor is always hit with step 4), skipping land the claim already has.
+pub fn sample_columns(rect: Rect, old: Option<Rect>, step: i32) -> Vec<(i32, i32)> {
+    let (x1, z1, x2, z2) = rect;
+    let step = step.max(1);
+    let first = |a: i32| a + (step - a.rem_euclid(step)) % step;
+    let mut out = Vec::new();
+    let mut x = first(x1);
+    while x <= x2 {
+        let mut z = first(z1);
+        while z <= z2 {
+            if !old.is_some_and(|(a1, b1, a2, b2)| (a1..=a2).contains(&x) && (b1..=b2).contains(&z)) {
+                out.push((x, z));
+            }
+            z += step;
+        }
+        x += step;
+    }
+    out
+}
+
+/// Grid step for the structure scan: fine on ordinary claims, coarser on very big ones.
+pub fn sample_step(rect: Rect) -> i32 {
+    let (x1, z1, x2, z2) = rect;
+    if i64::from(x2 - x1 + 1) * i64::from(z2 - z1 + 1) <= 160 * 160 { 4 } else { 8 }
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -174,6 +255,12 @@ pub enum Problem {
     Overlaps(String),
     NeedBlocks(i64),
     TooMany(u32),
+    /// MINEVATES PATCH: the End's main island (radius).
+    EndIsland(i32),
+    /// MINEVATES PATCH: a generated structure's block at these coordinates.
+    Structure(String, i32, i32, i32),
+    /// MINEVATES PATCH: part of the area is not loaded, so it cannot be checked.
+    Unloaded,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -231,6 +318,23 @@ impl Book {
         self.claims.iter().find(|c| c.distance(x, z) <= margin)
     }
 
+    /// MINEVATES PATCH: a claim in this dimension within `margin` blocks of this column.
+    pub fn near(&self, dim: &str, x: i32, z: i32, margin: i32) -> Option<&Claim> {
+        self.claims.iter().find(|c| c.dim == dim && c.distance(x, z) <= margin)
+    }
+
+    /// MINEVATES PATCH: dimensions with a claim matching `keep` within `margin` blocks of this
+    /// column. For events that carry no world.
+    pub fn dims_near(&self, x: i32, z: i32, margin: i32, keep: impl Fn(&Claim) -> bool) -> Vec<String> {
+        let mut dims: Vec<String> = Vec::new();
+        for c in self.claims.iter().filter(|c| c.distance(x, z) <= margin && keep(c)) {
+            if !dims.contains(&c.dim) {
+                dims.push(c.dim.clone());
+            }
+        }
+        dims
+    }
+
     pub fn used(&self, owner: &str) -> i64 {
         self.claims.iter().filter(|c| c.owner == owner).map(Claim::area).sum()
     }
@@ -243,6 +347,9 @@ impl Book {
         let (x1, z1, x2, z2) = rect;
         if !cfg.world_ok(dim) {
             return Err(Problem::World);
+        }
+        if cfg.on_end_island(dim, rect) {
+            return Err(Problem::EndIsland(cfg.end_island_radius));
         }
         let (w, d) = (x2 - x1 + 1, z2 - z1 + 1);
         if w > MAX_SIDE || d > MAX_SIDE {
@@ -262,7 +369,7 @@ impl Book {
 
     /// Make a claim from two corners. `free` = claim blocks the owner has left.
     #[allow(clippy::too_many_arguments)]
-    pub fn create(&mut self, cfg: &Config, owner: &str, owner_name: &str, dim: &str, a: (i32, i32), b: (i32, i32), free: i64, now: u64) -> Result<u64, Problem> {
+    pub fn create(&mut self, cfg: &Config, owner: &str, owner_name: &str, dim: &str, a: (i32, i32), b: (i32, i32), free: i64, now: u64, guard: Guard) -> Result<u64, Problem> {
         let ((x1, x2), (z1, z2)) = (order(a.0, b.0), order(a.1, b.1));
         self.check(cfg, dim, (x1, z1, x2, z2), None)?;
         if cfg.max_claims > 0 && self.count(owner) >= cfg.max_claims as usize {
@@ -272,6 +379,7 @@ impl Book {
         if area > free {
             return Err(Problem::NeedBlocks(area - free));
         }
+        guard(dim, (x1, z1, x2, z2), None)?;
         self.next_id += 1;
         let id = self.next_id;
         self.claims.push(Claim { id, owner: owner.into(), owner_name: owner_name.into(), dim: dim.into(), x1, z1, x2, z2, trust: BTreeMap::new(), explosions: false, created: now });
@@ -280,7 +388,7 @@ impl Book {
     }
 
     /// Move one corner of a claim: `fixed` is the opposite corner, `to` the new one.
-    pub fn resize(&mut self, cfg: &Config, id: u64, fixed: (i32, i32), to: (i32, i32), free: i64) -> Result<(), Problem> {
+    pub fn resize(&mut self, cfg: &Config, id: u64, fixed: (i32, i32), to: (i32, i32), free: i64, guard: Guard) -> Result<(), Problem> {
         let Some(i) = self.claims.iter().position(|c| c.id == id) else { return Err(Problem::TooBig) };
         let ((x1, x2), (z1, z2)) = (order(fixed.0, to.0), order(fixed.1, to.1));
         let dim = self.claims[i].dim.clone();
@@ -289,6 +397,8 @@ impl Book {
         if grow > free {
             return Err(Problem::NeedBlocks(grow - free));
         }
+        let old = &self.claims[i];
+        guard(&dim, (x1, z1, x2, z2), Some((old.x1, old.z1, old.x2, old.z2)))?;
         let c = &mut self.claims[i];
         (c.x1, c.z1, c.x2, c.z2) = (x1, z1, x2, z2);
         self.reindex();
@@ -442,9 +552,61 @@ mod tests {
 
     const OW: &str = "minecraft:overworld";
 
+    fn ok(_: &str, _: Rect, _: Option<Rect>) -> Result<(), Problem> {
+        Ok(())
+    }
+
+    #[test]
+    fn nether_and_end() {
+        let cfg = Config { worlds: vec!["overworld".into(), "the_nether".into(), "the_end".into()], ..Config::default() }.cleaned();
+        let mut b = book_with(&cfg);
+        const NE: &str = "minecraft:the_nether";
+        const END: &str = "minecraft:the_end";
+        // The End's main island is nobody's, wherever the claim starts
+        assert_eq!(b.create(&cfg, "bob", "Bob", END, (150, -10), (170, 10), 9999, 1, &mut ok), Err(Problem::EndIsland(200)));
+        assert_eq!(b.create(&cfg, "bob", "Bob", END, (-300, -300), (300, -150), 1 << 40, 1, &mut ok), Err(Problem::EndIsland(200)));
+        assert!(b.create(&cfg, "bob", "Bob", END, (150, 150), (170, 170), 9999, 1, &mut ok).is_ok());
+        // Same columns in the overworld: the End island rule is the End's only
+        assert!(b.create(&cfg, "bob", "Bob", OW, (150, -10), (170, 10), 9999, 1, &mut ok).is_ok());
+        // The guard sees the new rectangle, and the old one on a resize; its answer stops the claim
+        let seen = std::cell::RefCell::new(Vec::new());
+        let mut found = |dim: &str, r: Rect, old: Option<Rect>| {
+            seen.borrow_mut().push((dim.to_owned(), r, old));
+            if r.2 > 40 { Err(Problem::Structure("nether_bricks".into(), 41, 60, 3)) } else { Ok(()) }
+        };
+        let id = b.create(&cfg, "cat", "Cat", NE, (0, 0), (19, 19), 9999, 1, &mut found).unwrap();
+        assert_eq!(b.resize(&cfg, id, (0, 0), (45, 19), 9999, &mut found), Err(Problem::Structure("nether_bricks".into(), 41, 60, 3)));
+        assert_eq!(*seen.borrow(), vec![(NE.to_owned(), (0, 0, 19, 19), None), (NE.to_owned(), (0, 0, 45, 19), Some((0, 0, 19, 19)))]);
+        // Refused: nothing changed
+        assert_eq!(b.at(NE, 30, 5), None);
+        assert_eq!(b.create(&cfg, "cat", "Cat", NE, (30, 30), (49, 49), 9999, 1, &mut found), Err(Problem::Structure("nether_bricks".into(), 41, 60, 3)));
+        assert_eq!(b.count("cat"), 1);
+        // Claims near a column, by dimension
+        assert!(b.near(NE, 22, 5, 6).is_some() && b.near(OW, 160, 0, 6).is_some() && b.near(NE, 160, 0, 6).is_none());
+        assert_eq!(b.dims_near(10, 10, 0, |_| true), vec![OW.to_owned(), NE.to_owned()]);
+        assert_eq!(b.dims_near(10, 10, 0, |c| c.owner == "cat"), vec![NE.to_owned()]);
+        // Checks only where configured, blocks named either way
+        assert!(cfg.checks_structures(NE) && cfg.checks_structures("the_end") && !cfg.checks_structures(OW));
+        assert!(cfg.is_structure_block("minecraft:nether_bricks") && cfg.is_structure_block("purpur_block") && !cfg.is_structure_block("netherrack"));
+    }
+
+    #[test]
+    fn sampling() {
+        // A grid fixed to the world: multiples of the step only
+        assert_eq!(sample_columns((-5, 1, 3, 4), None, 4), vec![(-4, 4), (0, 4)]);
+        // Land already claimed is not looked at again
+        let cols = sample_columns((0, 0, 15, 15), Some((0, 0, 7, 15)), 4);
+        assert!(cols.iter().all(|(x, _)| *x >= 8) && cols.len() == 8);
+        // Any corridor 4 wide crosses the grid
+        for start in -8..8 {
+            assert!(!sample_columns((start, -50, start + 3, 50), None, 4).is_empty());
+        }
+        assert_eq!((sample_step((0, 0, 159, 159)), sample_step((0, 0, 160, 160))), (4, 8));
+    }
+
     fn book_with(cfg: &Config) -> Book {
         let mut b = Book::default();
-        b.create(cfg, "amy", "Amy", OW, (0, 0), (19, 19), 1000, 1).unwrap();
+        b.create(cfg, "amy", "Amy", OW, (0, 0), (19, 19), 1000, 1, &mut ok).unwrap();
         b
     }
 
@@ -453,24 +615,24 @@ mod tests {
         let cfg = Config::default().cleaned();
         let mut b = book_with(&cfg);
         assert_eq!(b.used("amy"), 400);
-        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (15, 15), (40, 40), 10_000, 1), Err(Problem::Overlaps("Amy".into())));
-        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (30, 30), (32, 60), 10_000, 1), Err(Problem::TooNarrow(5)));
-        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (30, 30), (36, 36), 10_000, 1), Err(Problem::TooSmall(100)));
-        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (30, 30), (49, 49), 399, 1), Err(Problem::NeedBlocks(1)));
-        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (0, 0), (2000, 20), 1 << 40, 1), Err(Problem::TooBig));
+        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (15, 15), (40, 40), 10_000, 1, &mut ok), Err(Problem::Overlaps("Amy".into())));
+        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (30, 30), (32, 60), 10_000, 1, &mut ok), Err(Problem::TooNarrow(5)));
+        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (30, 30), (36, 36), 10_000, 1, &mut ok), Err(Problem::TooSmall(100)));
+        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (30, 30), (49, 49), 399, 1, &mut ok), Err(Problem::NeedBlocks(1)));
+        assert_eq!(b.create(&cfg, "bob", "Bob", OW, (0, 0), (2000, 20), 1 << 40, 1, &mut ok), Err(Problem::TooBig));
         // Corners in any order, and the same columns in another dimension are free
-        let id = b.create(&cfg, "bob", "Bob", "minecraft:the_nether", (19, 19), (0, 0), 400, 1).unwrap();
+        let id = b.create(&cfg, "bob", "Bob", "minecraft:the_nether", (19, 19), (0, 0), 400, 1, &mut ok).unwrap();
         assert_eq!(b.claims.iter().find(|c| c.id == id).map(|c| (c.x1, c.z1, c.x2, c.z2)), Some((0, 0, 19, 19)));
         let only = Config { worlds: vec!["minecraft:overworld".into()], max_claims: 1, ..Config::default() }.cleaned();
-        assert_eq!(b.create(&only, "cat", "Cat", "minecraft:the_end", (0, 0), (20, 20), 9999, 1), Err(Problem::World));
-        assert_eq!(b.create(&only, "amy", "Amy", OW, (100, 100), (120, 120), 9999, 1), Err(Problem::TooMany(1)));
+        assert_eq!(b.create(&only, "cat", "Cat", "minecraft:the_end", (0, 0), (20, 20), 9999, 1, &mut ok), Err(Problem::World));
+        assert_eq!(b.create(&only, "amy", "Amy", OW, (100, 100), (120, 120), 9999, 1, &mut ok), Err(Problem::TooMany(1)));
     }
 
     #[test]
     fn lookup_and_trust() {
         let cfg = Config::default().cleaned();
         let mut b = book_with(&cfg);
-        b.create(&cfg, "bob", "Bob", OW, (-40, -40), (-21, -21), 1000, 1).unwrap();
+        b.create(&cfg, "bob", "Bob", OW, (-40, -40), (-21, -21), 1000, 1, &mut ok).unwrap();
         assert_eq!(b.at(OW, 19, 0).map(|c| c.owner.as_str()), Some("amy"));
         assert_eq!(b.at(OW, -21, -40).map(|c| c.owner.as_str()), Some("bob"));
         assert!(b.at(OW, 20, 0).is_none() && b.at(OW, -1, -1).is_none() && b.at("minecraft:the_nether", 5, 5).is_none());
@@ -496,16 +658,16 @@ mod tests {
     fn resize_and_remove() {
         let cfg = Config::default().cleaned();
         let mut b = book_with(&cfg);
-        b.create(&cfg, "bob", "Bob", OW, (30, 0), (49, 19), 1000, 1).unwrap();
+        b.create(&cfg, "bob", "Bob", OW, (30, 0), (49, 19), 1000, 1, &mut ok).unwrap();
         // Growing costs only the difference
-        assert_eq!(b.resize(&cfg, 1, (0, 0), (24, 19), 99), Err(Problem::NeedBlocks(1)));
-        assert_eq!(b.resize(&cfg, 1, (0, 0), (24, 19), 100), Ok(()));
+        assert_eq!(b.resize(&cfg, 1, (0, 0), (24, 19), 99, &mut ok), Err(Problem::NeedBlocks(1)));
+        assert_eq!(b.resize(&cfg, 1, (0, 0), (24, 19), 100, &mut ok), Ok(()));
         assert_eq!(b.used("amy"), 500);
         assert!(b.at(OW, 24, 10).is_some());
-        assert_eq!(b.resize(&cfg, 1, (0, 0), (35, 19), 9999), Err(Problem::Overlaps("Bob".into())));
-        assert_eq!(b.resize(&cfg, 1, (0, 0), (3, 19), 9999), Err(Problem::TooNarrow(5)));
+        assert_eq!(b.resize(&cfg, 1, (0, 0), (35, 19), 9999, &mut ok), Err(Problem::Overlaps("Bob".into())));
+        assert_eq!(b.resize(&cfg, 1, (0, 0), (3, 19), 9999, &mut ok), Err(Problem::TooNarrow(5)));
         // Shrinking gives blocks back
-        assert_eq!(b.resize(&cfg, 1, (0, 0), (9, 9), 0), Ok(()));
+        assert_eq!(b.resize(&cfg, 1, (0, 0), (9, 9), 0, &mut ok), Ok(()));
         assert_eq!(b.used("amy"), 100);
         assert!(b.at(OW, 15, 15).is_none());
         assert!(b.remove(1).is_some() && b.remove(1).is_none());
