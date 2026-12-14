@@ -48,6 +48,9 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   160x160) e só chunks carregados: com parte da área descarregada, o Terreno é
   recusado e o jogador precisa chegar mais perto. No End, nenhum Terreno a menos de
   `end-island-radius` blocos de 0,0 (ilha principal). No overworld nada disso vale.
+  As três chaves vêm desligadas no código (`structure-worlds = []`,
+  `end-island-radius = 0`): quem não as tem no `config.toml` não vê diferença. O
+  `config.toml` de `server/` liga as duas no Nether e no End.
 - `claims`: explosões e pistões não dizem em qual mundo aconteceram. O oficial
   protegia um Terreno nas mesmas coordenadas em qualquer mundo (um Terreno no
   overworld bloqueava explosões no Nether em x/z iguais). Agora a explosão só é
@@ -169,7 +172,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `aa123e050a2a43aa2074a205cdbdf765ecd2d3f033b482ea1938cd99d3d83b3e`
+  sha256 `b330b2049b64972dfefbf11be740d6e87aa4409c52ee732c178d16a671add40d`
 - `clans-0.10.1-minevates.wasm`
   sha256 `2924f48818e359c5f86c492d2fe738caebe775915ba8e57a2a5d924731d0eebd`
 - `eventos-minevates.wasm`

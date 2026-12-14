@@ -85,9 +85,11 @@ impl Default for Config {
             breed_max_same: 40,
             breed_max_total: 80,
             breed_radius: 32.0,
-            structure_worlds: vec!["the_nether".into(), "the_end".into()],
+            // MINEVATES PATCH: off by default (nothing changes for whoever has no such keys);
+            // the server's config turns them on
+            structure_worlds: Vec::new(),
             structure_blocks: STRUCTURE_BLOCKS.iter().map(|b| (*b).to_owned()).collect(),
-            end_island_radius: 200,
+            end_island_radius: 0,
         }
     }
 }
@@ -558,7 +560,16 @@ mod tests {
 
     #[test]
     fn nether_and_end() {
-        let cfg = Config { worlds: vec!["overworld".into(), "the_nether".into(), "the_end".into()], ..Config::default() }.cleaned();
+        // Off by default: nothing changes without the keys
+        let plain = Config::default().cleaned();
+        assert!(!plain.checks_structures("the_nether") && !plain.on_end_island("the_end", (0, 0, 10, 10)));
+        let cfg = Config {
+            worlds: vec!["overworld".into(), "the_nether".into(), "the_end".into()],
+            structure_worlds: vec!["minecraft:the_nether".into(), "the_end".into()],
+            end_island_radius: 200,
+            ..Config::default()
+        }
+        .cleaned();
         let mut b = book_with(&cfg);
         const NE: &str = "minecraft:the_nether";
         const END: &str = "minecraft:the_end";
