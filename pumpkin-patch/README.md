@@ -52,7 +52,7 @@ limite). Com `true`, itens exatamente iguais (mesmo item, nome, encantamentos e 
 para cada lado (área de 12x12) e na mesma altura (como no jogo oficial) viram uma entidade só, com uma pilha à vista e o resto guardado (salvo no chunk como
 `MinevatesGroupExtra`), e a quantidade total aparece em cima ("x300"). Jogador, mob e funil pegam
 pilha por pilha. O grupo some inteiro com lava, fogo, explosão, cacto e vazio, e ao fazer 5
-minutos sem receber item novo.
+minutos sem receber item novo. Teste: `tests/bots/agrupar-itens.sh`.
 
 O binário de 13/12/2026 com os patches 0001 a 0032 tem sha256
 `a884a44041d896a0e94df6f2c8c40bcac85497201cc59d0acad231e6030f3f6d`: 0031 o limite de spawn natural conta só os
