@@ -50,7 +50,7 @@ oficial (`IronGolem.checkSpawnObstruction` olha o bloco dos pés sem o fluido). 
 água nos três blocos, então farm de ferro com piso de água corrente (o desenho comum) nunca
 recebia golem. Os dois blocos acima dos pés continuam sem poder ter água. Sem chave de
 configuração, porque é correção de bug. Teste de unidade no patch
-(`golem_spawns_in_one_layer_of_water_but_not_under_it`).
+(`golem_spawns_in_one_layer_of_water_but_not_under_it`) e teste com bots: `tests/bots/golem-agua.sh`.
 
 O binário de 13/12/2026 com os patches 0001 a 0032 tem sha256
 `a884a44041d896a0e94df6f2c8c40bcac85497201cc59d0acad231e6030f3f6d`: 0031 o limite de spawn natural conta só os
