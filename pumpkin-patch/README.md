@@ -50,7 +50,8 @@ a chave `shared_villager_discounts` na seção `[world]` do `pumpkin.toml`, `fal
 (cada jogador com o seu preço, como no jogo oficial). Com `true`, o preço de um aldeão usa a
 maior reputação que qualquer jogador tem com ele (curar, trocar), menos para quem bateu em
 aldeões (reputação própria negativa), que paga o próprio preço. O golem continua olhando a
-reputação de cada um e o Herói da Vila continua pessoal. Lida só ao ligar.
+reputação de cada um e o Herói da Vila continua pessoal. Lida só ao ligar. Teste:
+`tests/bots/descontos-aldeoes.sh`.
 
 O binário de 13/12/2026 com os patches 0001 a 0032 tem sha256
 `a884a44041d896a0e94df6f2c8c40bcac85497201cc59d0acad231e6030f3f6d`: 0031 o limite de spawn natural conta só os
