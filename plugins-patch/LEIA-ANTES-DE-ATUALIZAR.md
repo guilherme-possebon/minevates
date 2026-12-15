@@ -40,8 +40,11 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
 
 ## O que muda
 
-- `claims`: Terreno no Nether e no End (`worlds` no `config.toml`), em qualquer lugar
-  dos três mundos. Cada Terreno vale só no mundo em que foi criado.
+- `claims`: Terreno no Nether e no End (`worlds` no `config.toml`). Cada Terreno vale
+  só no mundo em que foi criado. No End, nenhum Terreno a menos de
+  `end-island-radius` blocos de 0,0, para a ilha principal (dragão, portal de saída,
+  gateways) ficar livre; o padrão no código é 0 (sem limite) e o `config.toml` de
+  `server/` usa 200.
 - `claims`: explosões e pistões não dizem em qual mundo aconteceram. O oficial
   protegia um Terreno nas mesmas coordenadas em qualquer mundo (um Terreno no
   overworld bloqueava explosões no Nether em x/z iguais). Agora a explosão só é
@@ -175,7 +178,7 @@ Arquivos nesta pasta (o nome no servidor é só `<plugin>.wasm`):
 - `blocklog-0.10.1-minevates.wasm`
   sha256 `8ea2f5296251850404e7d407a8dcfd249ed4ae31afffbfc2a881226a5f30ba24`
 - `claims-0.10.1-minevates.wasm`
-  sha256 `79cff4d5ddccb6ff0c4fd6d3421d50c2b6082d6da78efc0d1aa37c0f2cb1ada9`
+  sha256 `62b8ac5c085a61c1446a9687e037963ae68c8d41a665149d6b74615a1af3a1f2`
 - `clans-0.10.1-minevates.wasm`
   sha256 `2924f48818e359c5f86c492d2fe738caebe775915ba8e57a2a5d924731d0eebd`
 - `eventos-minevates.wasm`

@@ -111,6 +111,11 @@ fn problem(th: bool, p: &Problem) -> String {
         Problem::Overlaps(who) => format!("&c{} {who}", tr(th, "ทับที่ดินของ", "Isso invade o Terreno de")),
         Problem::NeedBlocks(n) => format!("&c{} {n} {}", tr(th, "บล็อกจองไม่พอ ขาดอีก", "Blocos de Terreno insuficientes, faltam"), tr(th, "บล็อก", "blocos")),
         Problem::TooMany(n) => format!("&c{} {n} {}", tr(th, "จองได้ไม่เกิน", "No maximo"), tr(th, "ที่", "Terrenos por jogador")),
+        Problem::EndIsland(r) => format!(
+            "&c{} {r} {}",
+            tr(th, "จองที่ดินใกล้เกาะหลักของ End ไม่ได้ ภายใน", "A ilha principal do End e de todos: nada de Terreno a menos de"),
+            tr(th, "บล็อกจาก 0,0", "blocos de 0,0")
+        ),
     }
 }
 

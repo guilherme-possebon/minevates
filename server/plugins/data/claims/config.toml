@@ -21,3 +21,6 @@ breed-limit = true
 breed-max-same = 40
 breed-max-total = 80
 breed-radius = 32.0
+# Nenhum Terreno a menos desta distancia de 0,0 no End: a ilha principal (luta com o dragao,
+# portal de saida, pilares e gateways) fica livre para todos. 0 = sem limite.
+end-island-radius = 200
