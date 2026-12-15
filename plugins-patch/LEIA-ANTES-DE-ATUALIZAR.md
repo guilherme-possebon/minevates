@@ -41,7 +41,8 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
 ## O que muda
 
 - `claims`: Terreno no Nether e no End (`worlds` no `config.toml`), em qualquer lugar
-  dos três mundos. Cada Terreno vale só no mundo em que foi criado.
+  dos três mundos. Cada Terreno vale só no mundo em que foi criado. Teste:
+  `tests/bots/terreno-nether.sh`.
 - `claims`: explosões e pistões não dizem em qual mundo aconteceram. O oficial
   protegia um Terreno nas mesmas coordenadas em qualquer mundo (um Terreno no
   overworld bloqueava explosões no Nether em x/z iguais). Agora a explosão só é
