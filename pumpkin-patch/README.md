@@ -13,7 +13,29 @@ Para gerar de novo, num Mac com `zig` (brew) e `cargo-zigbuild`:
     cargo zigbuild --release --target x86_64-unknown-linux-gnu.2.31 -p pumpkin
 
 O binário sai em `target/x86_64-unknown-linux-gnu/release/pumpkin` (cerca de
-25 minutos). O de 13/12/2026 com os patches 0001 a 0032 tem sha256
+25 minutos).
+
+O binário de 15/12/2026 com os patches 0001 a 0035, no painel desde o reinício das 11h de 15/12, tem sha256
+`66ccc719d426b47505869aa645a0267a1ad4d6d5e0f62fd169c7d00330c0954c`: 0033 a tela do beacon abre (issue #44). O bloco não entregava nada
+para a tela, e o clique falhava calado. Segue o `BeaconMenu` do jogo oficial: a tela recebe os
+níveis da pirâmide e os efeitos (sem isso os botões ficam apagados), os números dos efeitos
+começam em 0 (estavam um acima, e escolher velocidade desconectava o jogador), e a barra de
+pagamento é da tela de cada jogador e volta para o inventário ao fechar. Teste:
+`tests/bots/beacon.sh`.
+0034 o Wither nasce com o T montado em qualquer direção, deitado ou de cabeça para baixo, como no
+jogo oficial (só valia em pé; issue #46). 0035 trilho fica em cima de funil, caldeirão e
+composteira: o jogo oficial só pede a borda do topo do bloco de baixo (issue #45); no funil o
+jogador põe agachado, senão abre a janela dele. Testes: `tests/bots/wither.sh` e
+`tests/bots/trilho-funil.sh`.
+
+Ainda não está no painel: 0036 a barra de evento não derruba mais quem sai e volta (issue #58). O Pumpkin
+guardava o jogador na lista da barra depois que ele saía; na volta não mandava a barra de novo,
+mas mandava as atualizações dela, e o jogo caía com "Packet handling error" (BossHealthOverlay),
+de novo a cada volta, até o evento acabar. Agora cada conexão sabe quais barras o jogo dela tem:
+atualização de barra que ele não tem não sai, e quem volta recebe a barra outra vez. Vale para
+todas as barras (eventos, anúncios do basics, dragão, invasões). Teste: `tests/bots/barra-volta.sh`.
+
+O binário de 13/12/2026 com os patches 0001 a 0032 tem sha256
 `a884a44041d896a0e94df6f2c8c40bcac85497201cc59d0acad231e6030f3f6d`: 0031 o limite de spawn natural conta só os
 mobs em chunks que algum jogador vê (antes contava todo bicho na memória, até os parados longe,
 e com muitos deles nenhum bicho pacífico nascia), 0032 salva no disco e tira da memória as
