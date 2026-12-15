@@ -20,6 +20,7 @@ sleep 9;  confere "no overworld, nas mesmas coordenadas, a Eve quebra" tem "exec
 confere "a Alice criou o Terreno no Nether" grep -q "Terreno criado" "$W/Alice.log"
 E="execute in minecraft:the_end"
 bot Ana "wait 8; cmd claim; wait 4; quit"
-c "op Ana"; c "$E run fill 40 99 -10 60 99 10 minecraft:end_stone"; c "$E run tp Ana 50.5 100 0.5"; c "gamemode creative Ana"
+c "op Ana"; c "gamemode creative Ana"; c "$E run tp Ana 50.5 100 0.5"   # carrega o End; cai no chao feito logo abaixo
+c "$E run fill 40 80 -10 60 80 10 minecraft:end_stone"
 sleep 11; confere "no End, a ilha principal recusa Terreno" grep -q "ilha principal do End" "$W/Ana.log"
 fim
