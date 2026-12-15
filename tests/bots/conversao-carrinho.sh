@@ -1,7 +1,8 @@
 #!/bin/bash
 # Conversao dentro do carrinho (patch 0037): aldeao infectado por zumbi dentro de um minecart
 # saia do carrinho como zumbi-aldeao. No vanilla o mob convertido continua montado. O raio
-# (aldeao vira bruxa) passa pelo mesmo codigo de conversao e serve de segundo caso.
+# (aldeao vira bruxa) passa pelo mesmo codigo de conversao e serve de segundo caso, num cavalo:
+# o raio quebra o carrinho (5 de dano vezes 10, como no jogo oficial), e o cavalo aguenta.
 source "$(dirname "$0")/lib.sh"
 servidor
 bot Olho "wait 90; quit"   # mantem o chunk carregado
@@ -22,11 +23,11 @@ confere "aldeao vira zumbi-aldeao" virou
 c "kill @e[type=minecraft:zombie]"
 confere "zumbi-aldeao continua no carrinho" montado zombie_villager
 
-# raio no aldeao montado: vira bruxa, ainda no carrinho
+# raio no aldeao montado num cavalo: vira bruxa, ainda montada
 c "kill @e[type=!minecraft:player]"; sleep 1
-c "summon minecraft:minecart 0.5 120 0.5"
+c "summon minecraft:horse 0.5 120 0.5 {NoAI:1b,Health:30f}"
 c "summon minecraft:villager 0.5 120 0.5 {NoAI:1b}"
-c "ride @e[type=minecraft:villager,limit=1] mount @e[type=minecraft:minecart,limit=1]"
+c "ride @e[type=minecraft:villager,limit=1] mount @e[type=minecraft:horse,limit=1]"
 c "summon minecraft:lightning_bolt 0.5 120 0.5"; sleep 2
-confere "bruxa do raio continua no carrinho" montado witch
+confere "bruxa do raio continua no cavalo" montado witch
 fim
