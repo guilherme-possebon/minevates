@@ -44,7 +44,7 @@ no PR #4877). Por isso o servidor continua aceitando só o Minecraft 26.3.
   só no mundo em que foi criado. No End, nenhum Terreno a menos de
   `end-island-radius` blocos de 0,0, para a ilha principal (dragão, portal de saída,
   gateways) ficar livre; o padrão no código é 0 (sem limite) e o `config.toml` de
-  `server/` usa 200.
+  `server/` usa 200. Teste: `tests/bots/terreno-nether.sh`.
 - `claims`: explosões e pistões não dizem em qual mundo aconteceram. O oficial
   protegia um Terreno nas mesmas coordenadas em qualquer mundo (um Terreno no
   overworld bloqueava explosões no Nether em x/z iguais). Agora a explosão só é
