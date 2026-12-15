@@ -46,6 +46,13 @@ packs = []
 [world]
 lighting = "default"
 autosave_ticks = 6000
+# MINEVATES (patch 0039): true = itens iguais no chão até group_dropped_items_radius blocos
+# para cada lado (6 = área de 12x12; na altura, como no jogo oficial: só na mesma altura) viram um
+# item só, com a quantidade em cima ("x300"), sem limite de pilha (ou até
+# group_dropped_items_max; 0 = sem limite). false = como no jogo oficial (junta só até 64).
+group_dropped_items = false
+group_dropped_items_radius = 6.0
+group_dropped_items_max = 0
 chunk_io_threads = 0
 
 [world.chunk]

@@ -44,6 +44,15 @@ item depois de gastar os ingredientes, e o Q seguinte dropava outro sem gastar n
 ficava dropando sem parar. Agora o resultado é refeito logo depois de gastar os ingredientes,
 como no jogo oficial (`CraftingMenu.slotsChanged`): o Ctrl+Q dropa só o que os ingredientes dão.
 Sem chave de configuração, porque é correção de bug. Teste: `tests/bots/mesa-ctrl-q.sh`.
+Sem chave de configuração, porque é correção de bug.
+Ainda não está no painel: 0039 (itens iguais no chão se agrupam). Chaves na seção
+`[world]` do `pumpkin.toml`, lidas só ao ligar: `group_dropped_items` (`false` por padrão, como
+no jogo oficial), `group_dropped_items_radius` (6 blocos para cada lado) e `group_dropped_items_max` (0 = sem
+limite). Com `true`, itens exatamente iguais (mesmo item, nome, encantamentos e dados) até 6 blocos
+para cada lado (área de 12x12) e na mesma altura (como no jogo oficial) viram uma entidade só, com uma pilha à vista e o resto guardado (salvo no chunk como
+`MinevatesGroupExtra`), e a quantidade total aparece em cima ("x300"). Jogador, mob e funil pegam
+pilha por pilha. O grupo some inteiro com lava, fogo, explosão, cacto e vazio, e ao fazer 5
+minutos sem receber item novo.
 
 O binário de 13/12/2026 com os patches 0001 a 0032 tem sha256
 `a884a44041d896a0e94df6f2c8c40bcac85497201cc59d0acad231e6030f3f6d`: 0031 o limite de spawn natural conta só os
