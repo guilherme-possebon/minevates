@@ -45,6 +45,20 @@ ficava dropando sem parar. Agora o resultado é refeito logo depois de gastar os
 como no jogo oficial (`CraftingMenu.slotsChanged`): o Ctrl+Q dropa só o que os ingredientes dão.
 Sem chave de configuração, porque é correção de bug. Teste: `tests/bots/mesa-ctrl-q.sh`.
 
+Ainda não está no painel: 0042 e 0043, aldeão que não repõe as trocas. 0043 é o principal: o
+aldeão que volta com a chunk (o jogador foi para longe e voltou) passava um tick com o "cérebro" de
+um aldeão sem profissão, achava que a bancada não era dele, esquecia a bancada e a deixava marcada
+como ocupada. Sem bancada ele não trabalha, e sem trabalhar não repõe; só quebrando e recolocando a
+bancada ele voltava. Agora o cérebro é refeito antes de rodar, como no jogo oficial
+(`refreshBrain` no fim do `readAdditionalSaveData`). 0042: o Pumpkin não salvava o tempo de jogo
+(`Time` no level.dat) e o zerava a cada reinício, então o `LastRestock` salvo ficava à frente do
+relógio e o aldeão que já tinha reposto no dia ficava travado; agora o `Time` é salvo e lido, e um
+`LastRestock` à frente do relógio conta como dia novo. Aldeão que já travou continua com a bancada
+marcada como ocupada no arquivo de POI: depois de atualizar, quebre e recoloque a bancada dele uma
+vez. Sem chave de configuração, porque é correção de bug. Testes de unidade nos patches
+(`villager_keeps_its_workstation_when_its_chunk_reloads`,
+`villager_restocks_after_the_game_time_went_back`, `villager_restocks_at_its_workstation_every_morning`).
+
 O binário de 13/12/2026 com os patches 0001 a 0032 tem sha256
 `a884a44041d896a0e94df6f2c8c40bcac85497201cc59d0acad231e6030f3f6d`: 0031 o limite de spawn natural conta só os
 mobs em chunks que algum jogador vê (antes contava todo bicho na memória, até os parados longe,

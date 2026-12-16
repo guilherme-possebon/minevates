@@ -1,0 +1,111 @@
+From 573f624813d04f479de28b392c7b2d1daaba2541 Mon Sep 17 00:00:00 2001
+From: guilherme-possebon
+ <47215500+guilherme-possebon@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:45:01 +0000
+Subject: [PATCH 43/43] minevates: a villager reloaded with its chunk keeps its
+ workstation
+
+A mob read from NBT builds its brain before its own data is read, then asks
+for a refresh that Pumpkin ran only after the next brain tick. A villager
+reloaded with its chunk therefore ran one tick with the brain of a jobless
+villager: ValidateNearbyPoi checked the workstation against no profession,
+erased JOB_SITE and kept the POI ticket claimed. The villager stopped
+working and never restocked again until its workstation was broken and
+placed back. Run a refresh requested outside a brain tick before ticking,
+like vanilla's immediate refreshBrain; an interrupted refresh still retries
+on the next tick. Adds a unit test that reloads the villager every night.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../brain/behavior/villager_effects_tests.rs  | 40 +++++++++++++++++++
+ crates/pumpkin-core/src/entity/mob/mod.rs     | 13 ++++++
+ 2 files changed, 53 insertions(+)
+
+diff --git a/crates/pumpkin-core/src/entity/ai/brain/behavior/villager_effects_tests.rs b/crates/pumpkin-core/src/entity/ai/brain/behavior/villager_effects_tests.rs
+index f1c4f37..9cfde4b 100644
+--- a/crates/pumpkin-core/src/entity/ai/brain/behavior/villager_effects_tests.rs
++++ b/crates/pumpkin-core/src/entity/ai/brain/behavior/villager_effects_tests.rs
+@@ -692,6 +692,7 @@ fn toolsmith_at_work(world: &Arc<World>) -> Arc<VillagerEntity> {
+         1,
+     ));
+     body.add_trades(VillagerProfession::Toolsmith, 1);
++    body.xp.store(5, Relaxed);
+     body.get_mob_entity().refresh_brain(body.as_ref());
+     body.get_mob_entity().with_brain(body.as_ref(), |brain| {
+         brain.set(types::JOB_SITE, GlobalPos::new(&Dimension::OVERWORLD, pos));
+@@ -754,3 +755,42 @@ async fn villager_restocks_after_the_game_time_went_back() -> TestResult {
+     assert!(restored.is_some());
+     Ok(())
+ }
++
++fn reload(world: &Arc<World>, body: &Arc<VillagerEntity>) -> Arc<VillagerEntity> {
++    let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
++    body.write_nbt(&mut nbt);
++    body.get_entity().remove();
++    let pos = body.get_entity().pos.load();
++    let fresh = VillagerEntity::new(Entity::new(world.clone(), pos, &EntityType::VILLAGER));
++    fresh.read_nbt_non_mut(&nbt);
++    fresh.get_entity().on_ground.store(true, Relaxed);
++    world.add_entity_silent(fresh.clone());
++    fresh
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn villager_keeps_its_workstation_when_its_chunk_reloads() -> TestResult {
++    let folder = tempfile::tempdir()?;
++    let server = server(&folder).await?;
++    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
++    let mut body = toolsmith_at_work(&world);
++    let mut age = 100;
++    let mut restored = Vec::new();
++    for day in 1..4 {
++        lock(&world.level_time).time_of_day = day * 24_000 + 1000;
++        // The player walks away overnight: the chunk saves the villager and loads it back.
++        body = reload(&world, &body);
++        restored.push(run_day_after_trading(&world, &body, &mut age));
++    }
++    let job_site = read_brain(&body, |brain| brain.get(types::JOB_SITE).copied()).flatten();
++    server.shutdown().await;
++    assert_eq!(
++        job_site,
++        Some(GlobalPos::new(
++            &Dimension::OVERWORLD,
++            BlockPos::new(8, 64, 8)
++        ))
++    );
++    assert!(restored.iter().all(Option::is_some), "{restored:?}");
++    Ok(())
++}
+diff --git a/crates/pumpkin-core/src/entity/mob/mod.rs b/crates/pumpkin-core/src/entity/mob/mod.rs
+index 8954df8..05a2c7c 100644
+--- a/crates/pumpkin-core/src/entity/mob/mod.rs
++++ b/crates/pumpkin-core/src/entity/mob/mod.rs
+@@ -864,12 +864,25 @@ impl MobEntity {
+     }
+ 
+     pub fn tick_brain(&self, mob: &dyn Mob) {
++        // MINEVATES PATCH: a refresh asked for outside a brain tick (loading from NBT, growing
++        // up) must happen before the stale brain runs: vanilla refreshes such a brain at once.
++        // A villager reloaded with its chunk still had the brain of a jobless villager for one
++        // tick, validated its workstation against no profession, forgot it, and never worked
++        // or restocked again.
++        // An interrupted refresh asks again; that retry waits for the next tick, as before.
++        let retry = self.brain_refresh_requested.swap(false, Ordering::AcqRel) && {
++            self.refresh_brain(mob);
++            self.brain_refresh_requested.swap(false, Ordering::AcqRel)
++        };
+         let world = self.living_entity.entity.world.load_full();
+         if self.run_brain_callbacks(mob, &world, Brain::begin_tick) == BrainCallbackResult::Complete
+             && self.brain_refresh_requested.swap(false, Ordering::AcqRel)
+         {
+             self.refresh_brain(mob);
+         }
++        if retry {
++            self.request_refresh_brain();
++        }
+     }
+ 
+     fn run_brain_callbacks(
+-- 
+2.43.0
+

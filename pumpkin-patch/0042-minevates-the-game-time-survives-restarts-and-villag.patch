@@ -1,0 +1,304 @@
+From 4416833f6f7fa5e8a23528e9121c2ec27135af5f Mon Sep 17 00:00:00 2001
+From: guilherme-possebon
+ <47215500+guilherme-possebon@users.noreply.github.com>
+Date: Wed, 16 Dec 2026 00:44:44 +0000
+Subject: [PATCH 42/43] minevates: the game time survives restarts and
+ villagers restock again
+
+Pumpkin never saved the game time (Time in level.dat) and restarted it at 0
+on every launch. A villager's LastRestock was then ahead of the clock, so the
+half-day restock rule stayed false for as long as the previous run lasted,
+and a villager that had already restocked that day kept its trades locked.
+Save and read Time, resume the world from it, treat a LastRestock ahead of
+the game time as a new day (villagers saved by older binaries unlock on their
+next shift), and compare the last restock check by absolute day time like
+vanilla lastRestockCheckDayTime. Adds unit tests.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ .../brain/behavior/villager_effects_tests.rs  | 79 +++++++++++++++++++
+ .../ai/brain/behavior/work/work_at_poi.rs     | 10 +--
+ .../src/entity/passive/villager/mod.rs        | 26 ++++--
+ crates/pumpkin-core/src/server/mod.rs         | 14 ++--
+ crates/pumpkin-core/src/world/mod.rs          |  4 +
+ crates/pumpkin-world/src/world_info/anvil.rs  |  9 +++
+ crates/pumpkin-world/src/world_info/mod.rs    |  6 ++
+ 7 files changed, 129 insertions(+), 19 deletions(-)
+
+diff --git a/crates/pumpkin-core/src/entity/ai/brain/behavior/villager_effects_tests.rs b/crates/pumpkin-core/src/entity/ai/brain/behavior/villager_effects_tests.rs
+index e939a37..f1c4f37 100644
+--- a/crates/pumpkin-core/src/entity/ai/brain/behavior/villager_effects_tests.rs
++++ b/crates/pumpkin-core/src/entity/ai/brain/behavior/villager_effects_tests.rs
+@@ -675,3 +675,82 @@ async fn villager_birth_veto_releases_bed_and_keeps_parent_cooldown() -> TestRes
+     server.shutdown().await;
+     Ok(())
+ }
++
++fn toolsmith_at_work(world: &Arc<World>) -> Arc<VillagerEntity> {
++    prepare_world(world);
++    let body = villager(world, 7, 8);
++    let pos = BlockPos::new(8, 64, 8);
++    world.set_block_state(
++        &pos,
++        Block::SMITHING_TABLE.default_state.id,
++        BlockFlags::empty(),
++    );
++    lock(&world.portal_poi).add(pos, "minecraft:toolsmith");
++    body.set_villager_data(VillagerData::new(
++        VillagerType::Plains,
++        VillagerProfession::Toolsmith,
++        1,
++    ));
++    body.add_trades(VillagerProfession::Toolsmith, 1);
++    body.get_mob_entity().refresh_brain(body.as_ref());
++    body.get_mob_entity().with_brain(body.as_ref(), |brain| {
++        brain.set(types::JOB_SITE, GlobalPos::new(&Dimension::OVERWORLD, pos));
++    });
++    body
++}
++
++/// Uses up every trade at 1000 and runs the day; returns the time of day the trades came back.
++fn run_day_after_trading(world: &World, body: &VillagerEntity, age: &mut i64) -> Option<i64> {
++    for offer in lock(&body.offers).iter_mut() {
++        offer.uses = offer.max_uses;
++    }
++    let mut restored_at = None;
++    for _ in 0..11_000 {
++        *age += 1;
++        let time_of_day = {
++            let mut level_time = lock(&world.level_time);
++            level_time.time_of_day += 1;
++            level_time.time_of_day
++        };
++        tick(world, body, *age);
++        if restored_at.is_none() && lock(&body.offers).iter().all(|offer| offer.uses == 0) {
++            restored_at = Some(time_of_day % 24_000);
++        }
++    }
++    restored_at
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn villager_restocks_at_its_workstation_every_morning() -> TestResult {
++    let folder = tempfile::tempdir()?;
++    let server = server(&folder).await?;
++    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
++    let body = toolsmith_at_work(&world);
++    let mut age = 100;
++    let mut restored = Vec::new();
++    for day in 1..4 {
++        // Skip the night like sleeping players do: the time of day jumps, the game time does not.
++        lock(&world.level_time).time_of_day = day * 24_000 + 1000;
++        restored.push(run_day_after_trading(&world, &body, &mut age));
++    }
++    server.shutdown().await;
++    assert!(restored.iter().all(Option::is_some), "{restored:?}");
++    Ok(())
++}
++
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn villager_restocks_after_the_game_time_went_back() -> TestResult {
++    let folder = tempfile::tempdir()?;
++    let server = server(&folder).await?;
++    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
++    let body = toolsmith_at_work(&world);
++    // Saved by an earlier run whose game time had gone further than this one's.
++    body.last_restock_time.store(200_000, Relaxed);
++    body.restocks_today.store(2, Relaxed);
++    lock(&world.level_time).time_of_day = 50 * 24_000 + 1000;
++    let mut age = 100;
++    let restored = run_day_after_trading(&world, &body, &mut age);
++    server.shutdown().await;
++    assert!(restored.is_some());
++    Ok(())
++}
+diff --git a/crates/pumpkin-core/src/entity/ai/brain/behavior/work/work_at_poi.rs b/crates/pumpkin-core/src/entity/ai/brain/behavior/work/work_at_poi.rs
+index bcc6493..ed31237 100644
+--- a/crates/pumpkin-core/src/entity/ai/brain/behavior/work/work_at_poi.rs
++++ b/crates/pumpkin-core/src/entity/ai/brain/behavior/work/work_at_poi.rs
+@@ -82,13 +82,9 @@ impl Behavior for WorkAtPoi {
+         if let Some(use_workstation) = self.use_workstation {
+             use_workstation(tick, villager);
+         }
+-        let day = tick
+-            .world
+-            .level_time
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .query_day();
+-        if villager.should_restock(tick.time, day) {
++        // MINEVATES PATCH: pass the absolute day time, as vanilla's `lastRestockCheckDayTime` does.
++        let day_time = tick.world.get_time_of_day();
++        if villager.should_restock(tick.time, day_time) {
+             villager.restock(tick.time);
+         }
+     }
+diff --git a/crates/pumpkin-core/src/entity/passive/villager/mod.rs b/crates/pumpkin-core/src/entity/passive/villager/mod.rs
+index 669bd9f..d64836a 100644
+--- a/crates/pumpkin-core/src/entity/passive/villager/mod.rs
++++ b/crates/pumpkin-core/src/entity/passive/villager/mod.rs
+@@ -324,7 +324,7 @@ pub struct VillagerEntity {
+     pub food_level: AtomicI32,
+     pub xp: AtomicI32,
+     pub last_restock_time: AtomicI64,
+-    pub last_restock_check_day: AtomicI64,
++    pub last_restock_check_day_time: AtomicI64,
+     pub restocks_today: AtomicI32,
+     pub last_gossip_decay_time: AtomicI64,
+     pub last_gossip_share_time: AtomicI64,
+@@ -399,7 +399,7 @@ impl VillagerEntity {
+             food_level: AtomicI32::new(0),
+             xp: AtomicI32::new(0),
+             last_restock_time: AtomicI64::new(0),
+-            last_restock_check_day: AtomicI64::new(0),
++            last_restock_check_day_time: AtomicI64::new(0),
+             restocks_today: AtomicI32::new(0),
+             last_gossip_decay_time: AtomicI64::new(0),
+             last_gossip_share_time: AtomicI64::new(0),
+@@ -942,11 +942,23 @@ impl VillagerEntity {
+         }
+     }
+ 
+-    pub fn should_restock(&self, game_time: i64, day: i64) -> bool {
+-        let half_day_passed_time = self.last_restock_time.load(Ordering::Relaxed) + 12_000;
+-        let mut is_new_day = game_time > half_day_passed_time;
+-        let last_check_day = self.last_restock_check_day.swap(day, Ordering::Relaxed);
+-        is_new_day |= last_check_day > 0 && day > last_check_day;
++    // MINEVATES PATCH: compare days by absolute day time like vanilla, and unlock a villager
++    // whose LastRestock is ahead of the game time (saved before the game time was persisted).
++    /// Vanilla `Villager.shouldRestock`. `day_time` is the absolute time of day, which jumps
++    /// forward when the night is skipped.
++    pub fn should_restock(&self, game_time: i64, day_time: i64) -> bool {
++        let last_restock_time = self.last_restock_time.load(Ordering::Relaxed);
++        let mut is_new_day = game_time > last_restock_time + 12_000;
++        // A restock time ahead of the game time was saved under an older game time (Pumpkin used
++        // to restart it at 0 on every launch); waiting for the clock to catch up would lock the
++        // trades for as long as the previous run lasted.
++        is_new_day |= last_restock_time > game_time;
++        let last_check_day_time = self
++            .last_restock_check_day_time
++            .swap(day_time, Ordering::Relaxed);
++        if last_check_day_time > 0 {
++            is_new_day |= day_time / 24_000 > last_check_day_time / 24_000;
++        }
+         if is_new_day {
+             self.last_restock_time.store(game_time, Ordering::Relaxed);
+             self.reset_number_of_restocks();
+diff --git a/crates/pumpkin-core/src/server/mod.rs b/crates/pumpkin-core/src/server/mod.rs
+index 6079c3c..825e827 100644
+--- a/crates/pumpkin-core/src/server/mod.rs
++++ b/crates/pumpkin-core/src/server/mod.rs
+@@ -645,14 +645,18 @@ impl Server {
+         else {
+             return;
+         };
+-        let day_time = overworld
+-            .level_time
+-            .lock()
+-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+-            .time_of_day;
++        let (day_time, game_time) = {
++            let level_time = overworld
++                .level_time
++                .lock()
++                .unwrap_or_else(std::sync::PoisonError::into_inner);
++            (level_time.time_of_day, level_time.world_age)
++        };
+         self.level_info.rcu(|data| {
+             let mut data = (**data).clone();
+             data.day_time = day_time;
++            // MINEVATES PATCH: save the game time (`Time` in level.dat) with the time of day.
++            data.time = game_time;
+             data
+         });
+     }
+diff --git a/crates/pumpkin-core/src/world/mod.rs b/crates/pumpkin-core/src/world/mod.rs
+index 7710f6e..efd1d16 100644
+--- a/crates/pumpkin-core/src/world/mod.rs
++++ b/crates/pumpkin-core/src/world/mod.rs
+@@ -477,6 +477,10 @@ impl World {
+         // MINEVATES PATCH (#4406): start from the saved time of day instead of morning
+         let mut level_time = LevelTime::new();
+         level_time.time_of_day = level_info.load().day_time;
++        // MINEVATES PATCH: resume the game time (`Time` in level.dat) too. It restarted at 0 on
++        // every launch, so a villager's saved LastRestock was ahead of the clock and its
++        // trades stayed locked for as long as the previous run had lasted.
++        level_time.world_age = level_info.load().time;
+ 
+         // POI regions are loaded from disk when queried.
+         let portal_poi = portal::PortalPoiStorage::new(level.level_folder.poi_folder.clone());
+diff --git a/crates/pumpkin-world/src/world_info/anvil.rs b/crates/pumpkin-world/src/world_info/anvil.rs
+index 7781dfd..efc0d5a 100644
+--- a/crates/pumpkin-world/src/world_info/anvil.rs
++++ b/crates/pumpkin-world/src/world_info/anvil.rs
+@@ -272,6 +272,10 @@ fn level_data_from_nbt(data: &NbtCompound, seed: i64) -> LevelData {
+     if let Some(last_played) = data.get_long("LastPlayed") {
+         level_data.last_played = last_played;
+     }
++    // MINEVATES PATCH: read the game time back.
++    if let Some(time) = data.get_long("Time") {
++        level_data.time = time;
++    }
+     if let Some(level_name) = data.get_string("LevelName") {
+         level_data.level_name = level_name.to_string();
+     }
+@@ -332,6 +336,8 @@ fn level_data_to_nbt(info: &LevelData, data: &mut NbtCompound) {
+     data.put_bool("DifficultyLocked", info.difficulty_locked);
+     data.put_long("LastPlayed", info.last_played);
+     data.put_string("LevelName", info.level_name.clone());
++    // MINEVATES PATCH: save the game time.
++    data.put_long("Time", info.time);
+ 
+     // 26.2 spawn
+     let mut spawn_comp = NbtCompound::new();
+@@ -994,6 +1000,7 @@ mod test {
+         original.border_size = 2048.0;
+         original.border_center_x = 8.0;
+         original.day_time = 12_345;
++        original.time = 987_654;
+         original.map_id = 3;
+         original
+             .enabled_features
+@@ -1024,6 +1031,7 @@ mod test {
+         assert_eq!(data.get_double("BorderSize"), Some(2048.0));
+         assert_eq!(data.get_double("BorderCenterX"), Some(8.0));
+         assert_eq!(data.get_int("map_id"), Some(3));
++        assert_eq!(data.get_long("Time"), Some(987_654));
+         assert!(data.get_long("LastPlayed").is_some_and(|played| played > 0));
+ 
+         let version = data.get_compound("Version").unwrap();
+@@ -1128,6 +1136,7 @@ mod test {
+                 series: "main".to_string(),
+             },
+             map_id: 0,
++            time: 0,
+         },
+     });
+ 
+diff --git a/crates/pumpkin-world/src/world_info/mod.rs b/crates/pumpkin-world/src/world_info/mod.rs
+index 772038e..1f939ad 100644
+--- a/crates/pumpkin-world/src/world_info/mod.rs
++++ b/crates/pumpkin-world/src/world_info/mod.rs
+@@ -82,6 +82,11 @@ pub struct LevelData {
+     pub level_version: i32,
+     #[serde(rename = "map_id", default)]
+     pub map_id: i32,
++    // MINEVATES PATCH: the game time was never saved and restarted at 0 on every launch.
++    /// Vanilla `Time`: the game time (ticks the world has run), which keeps advancing across
++    /// restarts. Unlike the time of day it never jumps when the night is skipped.
++    #[serde(default)]
++    pub time: i64,
+ 
+     // These are NOT serialized to level.dat, but are still deserialized from it if present.
+     // They are loaded and saved by AnvilLevelInfo via the data_files module.
+@@ -592,6 +597,7 @@ impl LevelData {
+             world_version: WorldVersion::default(),
+             level_version: MAXIMUM_SUPPORTED_LEVEL_VERSION,
+             map_id: 0,
++            time: 0,
+             // fields now in data/minecraft/*.dat
+             game_rules: GameRuleRegistry::default(),
+             world_gen_settings: WorldGenSettings::new(seed),
+-- 
+2.43.0
+
