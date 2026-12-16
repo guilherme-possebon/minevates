@@ -57,7 +57,8 @@ relógio e o aldeão que já tinha reposto no dia ficava travado; agora o `Time`
 marcada como ocupada no arquivo de POI: depois de atualizar, quebre e recoloque a bancada dele uma
 vez. Sem chave de configuração, porque é correção de bug. Testes de unidade nos patches
 (`villager_keeps_its_workstation_when_its_chunk_reloads`,
-`villager_restocks_after_the_game_time_went_back`, `villager_restocks_at_its_workstation_every_morning`).
+`villager_restocks_after_the_game_time_went_back`, `villager_restocks_at_its_workstation_every_morning`)
+e teste com bots: `tests/bots/aldeao-reposicao.sh`.
 
 O binário de 13/12/2026 com os patches 0001 a 0032 tem sha256
 `a884a44041d896a0e94df6f2c8c40bcac85497201cc59d0acad231e6030f3f6d`: 0031 o limite de spawn natural conta só os
