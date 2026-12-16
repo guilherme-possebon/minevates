@@ -47,9 +47,9 @@ Sem chave de configuração, porque é correção de bug. Teste: `tests/bots/mes
 
 Ainda não está no painel: 0039 (itens iguais no chão se agrupam). Chaves na seção
 `[world]` do `pumpkin.toml`, lidas só ao ligar: `group_dropped_items` (`false` por padrão, como
-no jogo oficial), `group_dropped_items_radius` (6 blocos para cada lado) e `group_dropped_items_max` (0 = sem
-limite). Com `true`, itens exatamente iguais (mesmo item, nome, encantamentos e dados) até 6 blocos
-para cada lado (área de 12x12) e na mesma altura (como no jogo oficial) viram uma entidade só, com uma pilha à vista e o resto guardado (salvo no chunk como
+no jogo oficial) e `group_dropped_items_max` (0 = sem limite). Com `true`, itens exatamente iguais
+(mesmo item, nome, encantamentos e dados) que se encostam, na mesma distância do jogo oficial (meio
+bloco para os lados, mesma altura), viram uma entidade só, passando de 64, com uma pilha à vista e o resto guardado (salvo no chunk como
 `MinevatesGroupExtra`), e a quantidade total aparece em cima ("x300"). Jogador, mob e funil pegam
 pilha por pilha. O grupo some inteiro com lava, fogo, explosão, cacto e vazio, e ao fazer 5
 minutos sem receber item novo. Testes: `tests/bots/agrupar-itens.sh` e

@@ -1,37 +1,32 @@
-From f5990db3d77673408f777789801c65884d269c76 Mon Sep 17 00:00:00 2001
+From 7c607750a6acbeca9225d75ac3921a986eb4df49 Mon Sep 17 00:00:00 2001
 From: guilherme-possebon
  <47215500+guilherme-possebon@users.noreply.github.com>
 Date: Tue, 15 Dec 2026 15:41:20 +0000
 Subject: [PATCH] minevates: identical dropped items group past the stack size
  with the count shown (config world.group_dropped_items)
 
-Identical item entities within world.group_dropped_items_radius blocks to each side (6 by default, a 12x12 area; up and down stays vanilla) join into one, past the stack size and up to world.group_dropped_items_max (0 = no limit). One stack stays in sight, the rest is kept as extra and saved in the entity NBT (MinevatesGroupExtra). The total shows as the entity name over the item ("x300"). Pickups by players, mobs and hoppers take stack by stack. Off by default (vanilla ItemEntity.mergeWithNeighbours).
+Identical item entities that touch (vanilla ItemEntity.mergeWithNeighbours reach: 0.5 blocks to each side, same height) join into one past the stack size, up to world.group_dropped_items_max (0 = no limit). One stack stays in sight, the rest is kept as extra and saved in the entity NBT (MinevatesGroupExtra). The total shows as the entity name over the item ("x300"). Pickups by players, mobs and hoppers take stack by stack. Off by default (vanilla, up to one stack, no label).
 ---
- crates/pumpkin-config/src/world.rs       |  22 ++
- crates/pumpkin-core/src/entity/item.rs   | 434 +++++++++++++++++++++--
+ crates/pumpkin-config/src/world.rs       |  12 +
+ crates/pumpkin-core/src/entity/item.rs   | 421 +++++++++++++++++++++--
  crates/pumpkin-core/src/entity/living.rs |   5 +-
  crates/pumpkin-core/src/world/mod.rs     |   4 +
- 4 files changed, 436 insertions(+), 29 deletions(-)
+ 4 files changed, 418 insertions(+), 24 deletions(-)
 
 diff --git a/crates/pumpkin-config/src/world.rs b/crates/pumpkin-config/src/world.rs
-index cc4034727..21ee47910 100644
+index 874f95cb8..ff3ea58ae 100644
 --- a/crates/pumpkin-config/src/world.rs
 +++ b/crates/pumpkin-config/src/world.rs
-@@ -23,6 +23,21 @@ pub struct LevelConfig {
+@@ -23,6 +23,16 @@ pub struct LevelConfig {
      #[serde(default)]
      #[toml(default = Self::default().entity_islands)]
      pub entity_islands: EntityIslandsConfig,
-+    /// MINEVATES PATCH: identical dropped items within `group_dropped_items_radius` blocks join
-+    /// into one item entity past the stack size, with the count shown above it. Off is vanilla
++    /// MINEVATES PATCH: identical dropped items that touch (vanilla 0.5 blocks) join into one item
++    /// entity past the stack size, with the count shown above it. Off is vanilla
 +    /// (`ItemEntity.mergeWithNeighbours`: 0.5 blocks, up to one stack, no label).
 +    #[serde(default)]
 +    #[toml(default = Self::default().group_dropped_items)]
 +    pub group_dropped_items: bool,
-+    /// MINEVATES PATCH: blocks to each side for `group_dropped_items` (6 is a 12x12 area). Up and
-+    /// down stays vanilla: only items at the same height join.
-+    #[serde(default = "default_group_dropped_items_radius")]
-+    #[toml(default = Self::default().group_dropped_items_radius)]
-+    pub group_dropped_items_radius: f64,
 +    /// MINEVATES PATCH: most items one group holds; 0 means no limit.
 +    #[serde(default)]
 +    #[toml(default = Self::default().group_dropped_items_max)]
@@ -39,29 +34,17 @@ index cc4034727..21ee47910 100644
      /// Threads that read and write region files; 0 picks the core count, at least 16.
      /// Raise it for storage with high latency, such as network volumes.
      #[serde(default)]
-@@ -98,6 +113,10 @@ const fn default_true() -> bool {
-     true
- }
- 
-+const fn default_group_dropped_items_radius() -> f64 {
-+    6.0
-+}
-+
- const fn default_autosave_ticks() -> u64 {
-     6000 // Default to 5 minutes at 20 TPS
- }
-@@ -109,6 +128,9 @@ impl Default for LevelConfig {
+@@ -116,6 +126,8 @@ impl Default for LevelConfig {
              lighting: LightingEngineConfig::default(),
              autosave_ticks: default_autosave_ticks(),
              entity_islands: EntityIslandsConfig::default(),
 +            group_dropped_items: false,
-+            group_dropped_items_radius: default_group_dropped_items_radius(),
 +            group_dropped_items_max: 0,
              chunk_io_threads: 0,
              spawn_cap_only_near_players: true,
              unload_entities_outside_view: true,
 diff --git a/crates/pumpkin-core/src/entity/item.rs b/crates/pumpkin-core/src/entity/item.rs
-index 31e67856d..e9fc3704d 100644
+index 31e67856d..50ac3d54e 100644
 --- a/crates/pumpkin-core/src/entity/item.rs
 +++ b/crates/pumpkin-core/src/entity/item.rs
 @@ -26,7 +26,7 @@ use std::sync::atomic::Ordering::{AcqRel, Relaxed};
@@ -89,17 +72,17 @@ index 31e67856d..e9fc3704d 100644
  /// Horizontal search distance of `mergeWithNeighbours`.
  const MERGE_DISTANCE: f64 = 0.5;
  
-+/// MINEVATES PATCH: `(radius, max)` of `world.group_dropped_items`, `None` when it is off.
-+fn grouping(world: &World) -> Option<(f64, u32)> {
++/// MINEVATES PATCH: the most items one group holds (`world.group_dropped_items_max`), `None` when
++/// `world.group_dropped_items` is off.
++fn grouping(world: &World) -> Option<u32> {
 +    let server = world.server.upgrade()?;
 +    let config = &server.advanced_config.world;
-+    config.group_dropped_items.then(|| {
-+        let max = match config.group_dropped_items_max {
++    config
++        .group_dropped_items
++        .then_some(match config.group_dropped_items_max {
 +            0 => u32::MAX,
 +            max => max,
-+        };
-+        (config.group_dropped_items_radius.max(MERGE_DISTANCE), max)
-+    })
++        })
 +}
 +
 +/// MINEVATES PATCH: every item of a group, the visible stack plus its extra.
@@ -284,34 +267,27 @@ index 31e67856d..e9fc3704d 100644
              .lock()
              .unwrap_or_else(std::sync::PoisonError::into_inner);
 +        // MINEVATES PATCH: a group takes items past the stack size, up to its max.
-+        if let Some((_, max)) = grouping(&self.entity.world.load()) {
++        if let Some(max) = grouping(&self.entity.world.load()) {
 +            return !item_stack.is_empty() && group_total(&item_stack, &self.group_extra) < max;
 +        }
          item_stack.item_count < item_stack.get_max_stack_size()
      }
  
-@@ -263,12 +424,15 @@ impl ItemEntity {
+@@ -263,12 +424,12 @@ impl ItemEntity {
              return;
          }
  
--        let bounding_box =
--            self.entity
--                .bounding_box
--                .load()
--                .expand(MERGE_DISTANCE, 0.0, MERGE_DISTANCE);
-         let world = self.entity.world.load();
-+        // MINEVATES PATCH: groups look `group_dropped_items_radius` blocks to each side (6, the
-+        // default, is a 12x12 area); up and down stays vanilla, only items at the same height.
-+        let horizontal = grouping(&world).map_or(MERGE_DISTANCE, |(radius, _)| radius);
-+        let bounding_box = self
-+            .entity
-+            .bounding_box
-+            .load()
-+            .expand(horizontal, 0.0, horizontal);
++        let world = self.entity.world.load();
+         let bounding_box =
+             self.entity
+                 .bounding_box
+                 .load()
+                 .expand(MERGE_DISTANCE, 0.0, MERGE_DISTANCE);
+-        let world = self.entity.world.load();
          for other in world.get_entities_at_box(&bounding_box) {
              let Some(item) = other.get_item_entity() else {
                  continue;
-@@ -296,6 +460,23 @@ impl ItemEntity {
+@@ -296,6 +457,23 @@ impl ItemEntity {
          let Some(_reservation) = ItemMergeReservation::acquire(low, high) else {
              return;
          };
@@ -335,7 +311,7 @@ index 31e67856d..e9fc3704d 100644
  
          let (expected_low, expected_high, target_is_self) = {
              let low_stack = low
-@@ -312,14 +493,14 @@ impl ItemEntity {
+@@ -312,14 +490,14 @@ impl ItemEntity {
                  (&*high_stack, &*low_stack)
              };
  
@@ -352,7 +328,7 @@ index 31e67856d..e9fc3704d 100644
              )
          };
          let (target, source) = if target_is_self {
-@@ -368,8 +549,8 @@ impl ItemEntity {
+@@ -368,8 +546,8 @@ impl ItemEntity {
          } else {
              (high_stack, low_stack)
          };
@@ -363,12 +339,12 @@ index 31e67856d..e9fc3704d 100644
          {
              return;
          }
-@@ -379,7 +560,18 @@ impl ItemEntity {
+@@ -379,7 +557,18 @@ impl ItemEntity {
              (other_stack, self_stack)
          };
  
 -        Self::merge(&mut stack1, &mut stack2, MERGE_MAX_COUNT);
-+        if let Some((_, max)) = group {
++        if let Some(max) = group {
 +            let to_total = group_total(&stack1, &target.group_extra);
 +            let from_total = group_total(&stack2, &source.group_extra);
 +            let moved = max.saturating_sub(to_total).min(from_total);
@@ -383,7 +359,7 @@ index 31e67856d..e9fc3704d 100644
          let source_empty = stack2.is_empty();
          drop(stack1);
          drop(stack2);
-@@ -415,6 +607,8 @@ impl ItemEntity {
+@@ -415,6 +604,8 @@ impl ItemEntity {
              }
              // Claims the item -> a pickup waiting on the lock sees an empty stack.
              stack.set_count(0);
@@ -392,7 +368,7 @@ index 31e67856d..e9fc3704d 100644
              let mut contents = Vec::new();
              if let Some(container) = stack.get_data_component::<ContainerImpl>()
                  && !container.items.is_empty()
-@@ -583,6 +777,13 @@ impl ItemEntity {
+@@ -583,6 +774,13 @@ impl ItemEntity {
                  crate::plugin::api::events::entity::item_despawn::ItemDespawnEvent::new(entity_id)
              }) && let Some(e) = world.get_entity_by_id(entity_id)
              {
@@ -406,17 +382,7 @@ index 31e67856d..e9fc3704d 100644
                  e.get_entity().remove();
              }
              return false;
-@@ -643,7 +844,8 @@ impl EntityBase for ItemEntity {
-         let mut reach = AuditedReach {
-             bounding_box: entity.bounding_box.load(),
-             motion: (horizontal, vertical),
--            entities: MERGE_DISTANCE,
-+            // MINEVATES PATCH: groups reach `group_dropped_items_radius`.
-+            entities: grouping(&world).map_or(MERGE_DISTANCE, |(radius, _)| radius),
-             players: 0.0,
-             block_reads: 1.0,
-             route: None,
-@@ -657,6 +859,8 @@ impl EntityBase for ItemEntity {
+@@ -657,6 +855,8 @@ impl EntityBase for ItemEntity {
  
      fn tick(&self, caller: &dyn EntityBase, server: &Server) {
          let entity = &self.entity;
@@ -425,7 +391,7 @@ index 31e67856d..e9fc3704d 100644
          if self
              .item_stack
              .lock()
-@@ -721,7 +925,8 @@ impl EntityBase for ItemEntity {
+@@ -721,7 +921,8 @@ impl EntityBase for ItemEntity {
                      .unwrap_or_else(std::sync::PoisonError::into_inner)
                      .clone(),
              ),
@@ -435,7 +401,7 @@ index 31e67856d..e9fc3704d 100644
      }
  
      fn damage_with_context(
-@@ -823,7 +1028,7 @@ impl EntityBase for ItemEntity {
+@@ -823,7 +1024,7 @@ impl EntityBase for ItemEntity {
          }
  
          // Inserted in place under the lock; an empty stack was already destroyed or merged away.
@@ -444,7 +410,7 @@ index 31e67856d..e9fc3704d 100644
              let mut stack = self
                  .item_stack
                  .lock()
-@@ -832,20 +1037,26 @@ impl EntityBase for ItemEntity {
+@@ -832,20 +1033,26 @@ impl EntityBase for ItemEntity {
              if stack.is_empty() || self.entity.removed.load(Ordering::SeqCst) {
                  return;
              }
@@ -480,7 +446,7 @@ index 31e67856d..e9fc3704d 100644
          };
  
          if inserted || player.is_creative() {
-@@ -854,8 +1065,6 @@ impl EntityBase for ItemEntity {
+@@ -854,8 +1061,6 @@ impl EntityBase for ItemEntity {
              // TODO: vanilla `playerTouch` reports the full original count (stat and pickup animation) even when
              // only part fit, so the rest is counted again on the next touch. Here only the removed part counts.
              // A creative stack that fit nowhere is voided, so `count_after` is already 0.
@@ -489,7 +455,7 @@ index 31e67856d..e9fc3704d 100644
              if amount_picked_up > 0 {
                  if inserted
                      && let Some(thrower) = self
-@@ -873,13 +1082,13 @@ impl EntityBase for ItemEntity {
+@@ -873,13 +1078,13 @@ impl EntityBase for ItemEntity {
                  player.increment_stat(
                      StatisticCategory::PickedUp,
                      item_id as i32,
@@ -505,7 +471,7 @@ index 31e67856d..e9fc3704d 100644
  
              player
                  .current_screen_handler
-@@ -936,6 +1145,14 @@ impl EntityBase for ItemEntity {
+@@ -936,6 +1141,14 @@ impl EntityBase for ItemEntity {
          if let Some(thrower) = self.thrower.load() {
              nbt.put_uuid("Thrower", thrower);
          }
@@ -520,7 +486,7 @@ index 31e67856d..e9fc3704d 100644
      }
  
      fn read_custom_nbt(&self, nbt: &NbtCompound) {
-@@ -966,6 +1183,14 @@ impl EntityBase for ItemEntity {
+@@ -966,6 +1179,14 @@ impl EntityBase for ItemEntity {
          if let Some(health) = nbt.get_numeric_short("Health") {
              self.health.store(health as f32, Relaxed);
          }
@@ -535,7 +501,7 @@ index 31e67856d..e9fc3704d 100644
      }
  
      fn cast_any(&self) -> &dyn std::any::Any {
-@@ -1079,6 +1304,161 @@ mod tests {
+@@ -1079,6 +1300,162 @@ mod tests {
          assert!(!ItemEntity::are_mergeable(&plain, &tagged));
      }
  
@@ -616,7 +582,8 @@ index 31e67856d..e9fc3704d 100644
 +            .insert(chunk);
 +
 +        let mut ids = Vec::new();
-+        for x in [8.5, 9.5, 10.5] {
++        // Close enough to touch, as vanilla needs (0.5 blocks around each item).
++        for x in [8.5, 8.8, 9.1] {
 +            let item = Arc::new(ItemEntity::new_with_velocity(
 +                Entity::new(
 +                    world.clone(),
@@ -634,7 +601,7 @@ index 31e67856d..e9fc3704d 100644
 +        let above = Arc::new(ItemEntity::new_with_velocity(
 +            Entity::new(
 +                world.clone(),
-+                Vector3::new(9.5, 196.0, 8.5),
++                Vector3::new(8.8, 196.0, 8.5),
 +                &EntityType::ITEM,
 +            ),
 +            ItemStack::new(64, &Item::DIAMOND),
