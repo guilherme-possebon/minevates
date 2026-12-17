@@ -51,6 +51,8 @@ pub struct Config {
     /// Most animals of any kind within `breed-radius` blocks (0 = no limit).
     pub breed_max_total: u32,
     pub breed_radius: f64,
+    /// MINEVATES PATCH: blocks around a peaceful clan's land that outsiders may not touch either.
+    pub pacifico_faixa: i32,
 }
 
 impl Default for Config {
@@ -77,6 +79,7 @@ impl Default for Config {
             breed_max_same: 40,
             breed_max_total: 80,
             breed_radius: 32.0,
+            pacifico_faixa: 16,
         }
     }
 }
@@ -91,6 +94,7 @@ impl Config {
         self.min_area = self.min_area.clamp(1, 10_000);
         self.claim_radius = self.claim_radius.clamp(1, 100);
         self.breed_radius = self.breed_radius.clamp(4.0, 64.0);
+        self.pacifico_faixa = self.pacifico_faixa.clamp(0, 64);
         self.claim_tool = short(&self.claim_tool).to_lowercase();
         self.inspect_tool = short(&self.inspect_tool).to_lowercase();
         self.worlds = self.worlds.iter().map(|w| short(w).to_lowercase()).filter(|w| !w.is_empty()).collect();
@@ -106,7 +110,7 @@ impl Config {
     }
 }
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Claim {
     pub id: u64,
     /// Owner's player key (uuid as hex).
@@ -375,6 +379,43 @@ pub fn is_animal(kind: &str) -> bool {
     ANIMALS.iter().any(|(k, _)| *k == short(kind))
 }
 
+/// MINEVATES PATCH: whether `item` is what makes an animal of `kind` breed (vanilla breeding
+/// items). The breed limit acts when the player feeds the animal, not when the calf is born:
+/// a plugin that listens to `EntityBreedEvent` makes Pumpkin tick every entity one after another.
+pub fn breeding_food(kind: &str, item: &str) -> bool {
+    const SEEDS: &[&str] = &["wheat_seeds", "melon_seeds", "pumpkin_seeds", "beetroot_seeds", "torchflower_seeds", "pitcher_pod"];
+    const MEAT: &[&str] = &["beef", "cooked_beef", "porkchop", "cooked_porkchop", "chicken", "cooked_chicken", "mutton", "cooked_mutton", "rabbit", "cooked_rabbit", "rotten_flesh"];
+    const FLOWERS: &[&str] = &[
+        "dandelion", "poppy", "blue_orchid", "allium", "azure_bluet", "red_tulip", "orange_tulip", "white_tulip", "pink_tulip", "oxeye_daisy",
+        "cornflower", "lily_of_the_valley", "wither_rose", "torchflower", "sunflower", "lilac", "rose_bush", "peony", "pitcher_plant",
+        "pink_petals", "flowering_azalea", "flowering_azalea_leaves", "mangrove_propagule", "cherry_leaves", "spore_blossom", "chorus_flower",
+        "closed_eyeblossom", "open_eyeblossom", "wildflowers", "cactus_flower",
+    ];
+    let foods: &[&str] = match short(kind) {
+        "cow" | "mooshroom" | "sheep" | "goat" => &["wheat"],
+        "pig" => &["carrot", "potato", "beetroot"],
+        "chicken" => SEEDS,
+        "rabbit" => &["dandelion", "carrot", "golden_carrot"],
+        "horse" | "donkey" => &["golden_apple", "enchanted_golden_apple", "golden_carrot"],
+        "llama" | "trader_llama" => &["hay_block"],
+        "camel" => &["cactus"],
+        "turtle" => &["seagrass"],
+        "fox" => &["sweet_berries", "glow_berries"],
+        "wolf" => MEAT,
+        "cat" | "ocelot" => &["cod", "salmon"],
+        "panda" => &["bamboo"],
+        "bee" => FLOWERS,
+        "frog" => &["slime_ball"],
+        "axolotl" => &["tropical_fish_bucket"],
+        "armadillo" => &["spider_eye"],
+        "sniffer" => &["torchflower_seeds"],
+        "strider" => &["warped_fungus"],
+        "hoglin" => &["crimson_fungus"],
+        _ => &[],
+    };
+    foods.contains(&short(item))
+}
+
 /// MINEVATES PATCH: why two animals of `kind` may not breed with `same` of their kind and `total`
 /// animals around, or `None` when they may.
 pub fn breed_blocked(cfg: &Config, kind: &str, same: u32, total: u32) -> Option<String> {
@@ -423,8 +464,61 @@ pub fn outline(c: &Claim) -> Vec<(i32, i32, bool)> {
     out
 }
 
+/// MINEVATES PATCH: a peaceful clan (issue #103): its tag and its members' player keys.
+#[derive(Clone, Debug, Default)]
+pub struct Pacifico {
+    pub tag: String,
+    pub membros: std::collections::HashSet<String>,
+}
+
+impl Book {
+    /// MINEVATES PATCH: the peaceful clan whose land covers this column: a claim of one of its
+    /// members, or within `faixa` blocks of one. A claim of someone else right here wins: its own
+    /// trust decides (`None`), unless its owner is in a peaceful clan too.
+    pub fn pacifico_em<'a>(&self, pacificos: &'a [Pacifico], dim: &str, x: i32, z: i32, faixa: i32) -> Option<(&'a Pacifico, &Claim)> {
+        if pacificos.is_empty() {
+            return None;
+        }
+        let dono = |cl: &Claim| pacificos.iter().find(|p| p.membros.contains(&cl.owner));
+        if let Some(cl) = self.at(dim, x, z) {
+            return dono(cl).map(|p| (p, cl));
+        }
+        self.claims.iter().filter(|cl| cl.dim == dim && cl.distance(x, z) <= faixa).find_map(|cl| dono(cl).map(|p| (p, cl)))
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn territorio_pacifico() {
+        use super::*;
+        let mut b = Book::default();
+        let claim = |id: u64, owner: &str, x1: i32, x2: i32| Claim { id, owner: owner.into(), owner_name: owner.into(), dim: "minecraft:overworld".into(), x1, z1: 0, x2, z2: 10, ..Default::default() };
+        b.claims.push(claim(1, "ana", 0, 10));
+        b.claims.push(claim(2, "zeca", 30, 40));
+        b.reindex();
+        let pac = vec![Pacifico { tag: "CRUX".into(), membros: ["ana".to_string()].into_iter().collect() }];
+        let ow = "minecraft:overworld";
+        assert_eq!(b.pacifico_em(&pac, ow, 5, 5, 16).map(|(p, c)| (p.tag.as_str(), c.id)), Some(("CRUX", 1)), "dentro do terreno");
+        assert!(b.pacifico_em(&pac, ow, 26, 5, 16).is_some(), "na faixa de 16");
+        assert!(b.pacifico_em(&pac, ow, 27, 5, 16).is_none(), "fora da faixa");
+        assert!(b.pacifico_em(&pac, ow, 5, -16, 16).is_some(), "faixa ao norte");
+        assert!(b.pacifico_em(&pac, ow, 30, 5, 16).is_none(), "terreno de outro, mesmo na faixa");
+        assert!(b.pacifico_em(&pac, "minecraft:the_nether", 5, 5, 16).is_none(), "outro mundo");
+        assert!(b.pacifico_em(&[], ow, 5, 5, 16).is_none());
+    }
+
+    #[test]
+    fn breeding_food() {
+        assert!(super::breeding_food("cow", "minecraft:wheat"));
+        assert!(super::breeding_food("minecraft:chicken", "melon_seeds"));
+        assert!(super::breeding_food("wolf", "rotten_flesh"));
+        assert!(!super::breeding_food("cow", "carrot"));
+        assert!(!super::breeding_food("pig", "wheat"));
+        assert!(!super::breeding_food("zombie", "wheat"));
+        assert!(!super::breeding_food("mule", "golden_carrot"));
+    }
+
     #[test]
     fn breed_limit() {
         let mut cfg = Config::default();

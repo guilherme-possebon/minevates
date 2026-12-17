@@ -15,8 +15,14 @@ quebrar nada.
 4. **Abra um pull request** para a `main`, explicando o que muda para quem joga
    e como você testou. Ligue à issue com `Closes #123`.
 5. **Revisão.** A `main` é protegida: nada entra sem PR aprovado.
-6. **Deploy.** Só a administração sobe as coisas no servidor, depois do merge,
-   e de preferência num reinício. Você não precisa de acesso ao painel.
+6. **Deploy.** É automático: toda terça e quinta, às 6h, o que entrou na `main`
+   vai para o servidor (`.github/workflows/deploy.yml`). O servidor avisa no jogo
+   10, 5 e 1 minuto antes, reinicia e, se não voltar, desfaz sozinho. Você não
+   precisa de acesso ao painel.
+7. **Changelog.** Mudou algo para quem joga? No `site/index.html`, em Novidades,
+   ponha um item no bloco `<summary>Próxima atualização ...` (crie o bloco se não
+   houver), escrito para o jogador, com o número da issue e o seu nome. No deploy,
+   esse bloco vira o da data e é postado no canal #changelog do Discord.
 
 Não tem issue para o que você quer fazer? Abra uma antes, com o modelo de
 sugestão ou de bug. Recurso novo só deve ser programado depois que a issue
@@ -30,6 +36,10 @@ e questiona o que precisar. Os rótulos de status dizem em que pé cada um está
 ou ajustes para você), `decisao` (só a administração decide) e
 `pronto-para-revisao`. O CI também confere se o PR está ligado a uma issue
 (`Closes #N` ou `Refs #N`) e se os `.sh` estão com quebra de linha LF.
+
+Em todo PR, o CodeRabbit comenta o código linha a linha, em português. Responda a
+ele no próprio comentário (`@coderabbitai` + sua pergunta) ou explique por que o
+ponto não vale; quem decide o que precisa mudar é a staff.
 
 ## O que tem em cada pasta
 
